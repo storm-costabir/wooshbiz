@@ -61,7 +61,10 @@
                 showError(name, message);
                 if (message && !firstBad) firstBad = name;
             });
-            if (firstBad) field(firstBad).focus();
+            if (firstBad) {
+                field(firstBad).focus();
+                if (window.wooshTrack) window.wooshTrack('form_error', { form: 'quick', lead_detail: firstBad });
+            }
             return !firstBad;
         }
 
@@ -79,7 +82,7 @@
             btn.querySelector('span').textContent = on ? 'Sending…' : BUTTON_TEXT;
         }
 
-        function succeed(name) {
+        function succeed(name, isBot) {
             var first = (name || '').trim().split(/\s+/)[0] || 'there';
             card.innerHTML =
                 '<div class="qf-done">' +
@@ -87,8 +90,9 @@
                     '<h3>Thanks, ' + escapeHtml(first) + ' — that reached us.</h3>' +
                     '<p>Someone from the team will call you within 24 hours, usually sooner.</p>' +
                 '</div>';
-            // Fired only after the insert succeeds, so a failure is never a lead.
-            if (window.wooshTrack) window.wooshTrack('enquiry_submit', { form: 'quick' });
+            // Fired only after the insert succeeds, so a failure is never a lead,
+            // and never for the honeypot, so a bot is never a lead either.
+            if (!isBot && window.wooshTrack) window.wooshTrack('enquiry_submit', { form: 'quick' });
         }
 
         form.addEventListener('submit', function (e) {
@@ -96,7 +100,7 @@
 
             // Honeypot: a human never sees it. Pretend success, send nothing.
             var hp = field('website');
-            if (hp && hp.value.trim()) { succeed(field('name').value); return; }
+            if (hp && hp.value.trim()) { succeed(field('name').value, true); return; }
 
             status.hidden = true;
             if (!validate()) return;
@@ -115,16 +119,21 @@
             });
 
             pending(true);
-            fetch(LEADS_REST, {
-                method: 'POST',
-                headers: {
-                    apikey: SUPABASE_ANON_KEY,
-                    Authorization: 'Bearer ' + SUPABASE_ANON_KEY,
-                    'Content-Type': 'application/json',
-                    Prefer: 'return=minimal'
-                },
-                body: JSON.stringify(payload)
-            }).then(function (res) {
+            // wooshPostLead (woosh-ui.js) adds where the visitor came from.
+            // The plain fetch is the fallback if that script did not load.
+            (window.wooshPostLead
+                ? window.wooshPostLead(LEADS_REST, SUPABASE_ANON_KEY, payload)
+                : fetch(LEADS_REST, {
+                    method: 'POST',
+                    headers: {
+                        apikey: SUPABASE_ANON_KEY,
+                        Authorization: 'Bearer ' + SUPABASE_ANON_KEY,
+                        'Content-Type': 'application/json',
+                        Prefer: 'return=minimal'
+                    },
+                    body: JSON.stringify(payload)
+                })
+            ).then(function (res) {
                 if (!res.ok) throw new Error('Insert failed: ' + res.status);
                 succeed(name);
             }).catch(function (err) {

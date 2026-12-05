@@ -815,10 +815,18 @@
 
        GA4 has been loaded on every page since launch and was never told what a
        conversion looks like, so none of the traffic answered the only question
-       that matters: which page brings in the work. Every lead action now fires
-       a readable named event AND the GA4-standard `generate_lead`, so
-       `generate_lead` can be marked as the key event once in the GA4 UI while
-       the named events stay legible in reports.
+       that matters: which page brings in the work.
+
+       Two tiers, so the lead count means a lead:
+         - `enquiry_submit` (a form that reached the database) also fires the
+           GA4-standard `generate_lead`. Mark `generate_lead` as the key event.
+         - `whatsapp_click`, `phone_click`, `email_click` are intent, not leads:
+           one person tapping WhatsApp three times is one conversation, and
+           counting every tap as `generate_lead` inflated the lead number. They
+           fire under their own names; mark `whatsapp_click` as a second key
+           event if WhatsApp is where most deals start.
+         - `form_start`, `form_error` and `programme_click` are funnel steps
+           (see below), never conversions.
 
        gtag is guarded rather than assumed: admin.html carries no tag, and any
        blocker removes it everywhere.
@@ -836,7 +844,7 @@
             if (params[k]) data[k] = params[k];
         });
         W.gtag('event', name, data);
-        if (name !== 'generate_lead') W.gtag('event', 'generate_lead', data);
+        if (name === 'enquiry_submit') W.gtag('event', 'generate_lead', data);
     };
 
     (function () {
@@ -846,18 +854,139 @@
             if (!a) return;
 
             var href = a.getAttribute('href') || '';
+            var linkText = (a.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60);
             var kind = isWhatsApp(href)              ? 'whatsapp'
                      : href.indexOf('tel:')    === 0 ? 'phone'
                      : href.indexOf('mailto:') === 0 ? 'email'
                      : '';
-            if (!kind) return;
+            if (kind) {
+                W.wooshTrack(kind + '_click', { lead_detail: ctaNote(a), link_text: linkText });
+                return;
+            }
 
-            W.wooshTrack(kind + '_click', {
-                lead_detail: ctaNote(a),
-                link_text: (a.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60)
-            });
+            // A step towards a sale: any page (a blog post, the home page)
+            // sending someone on to a programme or resort page. Tells you which
+            // articles feed the pages that convert. Same-page links are skipped.
+            var path;
+            try { path = new URL(a.href, W.location.href); } catch (err) { return; }
+            if (path.origin !== W.location.origin) return;
+            var slug = path.pathname.split('/').filter(Boolean)[0] || '';
+            var programme = LANDING_LABELS[slug.replace(/\.html$/, '')];
+            if (!programme || programme === pageLabel) return;
+            W.wooshTrack('programme_click', { lead_detail: programme, link_text: linkText });
         }, true);
     })();
+
+    /* ----------------------------------------------------------------------
+       Form funnel
+
+       `form_start` fires once per form, the first time someone clicks into a
+       field; `enquiry_submit` is the finish. The gap between the two is the
+       number of people who wanted to enquire and gave up. Forms call
+       wooshTrack('form_error', …) themselves when validation stops a submit.
+       ---------------------------------------------------------------------- */
+    (function () {
+        D.addEventListener('focusin', function (e) {
+            var form = e.target && e.target.closest && e.target.closest('form[data-enquiry], #enqForm');
+            if (!form || form.hasAttribute('data-started')) return;
+            form.setAttribute('data-started', '');
+            W.wooshTrack('form_start', { form: form.id === 'enqForm' ? 'contact' : 'quick' });
+        });
+    })();
+
+    /* ----------------------------------------------------------------------
+       Lead attribution
+
+       GA4 knows where a visitor came from, but the leads table did not, so a
+       deal that closes could never be traced back to Google, an ad or a
+       campaign link. The visit's source is remembered here (90 days, this
+       browser only) and both enquiry forms send it with the lead.
+
+       Remembered: the latest campaign click (utm_* or an ad click id) always
+       wins; otherwise the first outside site that sent the visitor. Internal
+       page-to-page moves never overwrite it.
+       ---------------------------------------------------------------------- */
+    var ATTR_KEY = 'woosh_attr';
+    var ATTR_DAYS = 90;
+
+    (function () {
+        var qs = new URLSearchParams(W.location.search);
+        var ref = D.referrer || '';
+        var refHost = '';
+        try { refHost = ref ? new URL(ref).hostname.replace(/^www\./, '') : ''; } catch (err) {}
+        var external = refHost && refHost !== W.location.hostname.replace(/^www\./, '');
+
+        var clickId = qs.get('gclid') || qs.get('gbraid') || qs.get('wbraid') || qs.get('fbclid') || '';
+        var campaign = qs.get('utm_source') || clickId;
+
+        var stored = null;
+        try { stored = JSON.parse(W.localStorage.getItem(ATTR_KEY) || 'null'); } catch (err) {}
+        if (stored && Date.now() - (stored.t || 0) > ATTR_DAYS * 864e5) stored = null;
+        if (stored && !campaign) return;   // keep what we have
+        if (!campaign && !external) return; // direct or internal: nothing new to learn
+
+        var source = qs.get('utm_source') || '';
+        var medium = qs.get('utm_medium') || '';
+        if (!source && clickId) {
+            source = qs.get('fbclid') ? 'facebook' : 'google';
+            medium = 'cpc';
+        }
+        if (!source && external) {
+            var engines = /(^|\.)(google|bing|yahoo|duckduckgo|ecosia|yandex)\./;
+            var socials = /(^|\.)(facebook|instagram|linkedin|lnkd|t\.co|twitter|x\.com|youtube|whatsapp)/;
+            source = refHost;
+            medium = engines.test(refHost) ? 'organic' : socials.test(refHost) ? 'social' : 'referral';
+        }
+
+        var attr = {
+            utm_source: source.slice(0, 100),
+            utm_medium: medium.slice(0, 100),
+            utm_campaign: (qs.get('utm_campaign') || '').slice(0, 150),
+            gclid: clickId.slice(0, 200),
+            landing_page: W.location.pathname.slice(0, 200),
+            referrer: ref.slice(0, 300),
+            t: Date.now()
+        };
+        try { W.localStorage.setItem(ATTR_KEY, JSON.stringify(attr)); } catch (err) {}
+    })();
+
+    /* Insert a lead with its attribution. The attribution columns are added
+       to wooshbiz_leads separately (SQL in the commit that added this). Until
+       they exist PostgREST rejects the unknown keys with PGRST204 before
+       anything is written, so the insert is retried with the plain payload:
+       an enquiry is never lost to this. */
+    W.wooshPostLead = function (url, key, payload) {
+        var extra = {};
+        try {
+            var a = JSON.parse(W.localStorage.getItem(ATTR_KEY) || 'null');
+            if (a && Date.now() - (a.t || 0) <= ATTR_DAYS * 864e5) {
+                ['utm_source', 'utm_medium', 'utm_campaign', 'gclid', 'landing_page', 'referrer']
+                    .forEach(function (k) { if (a[k]) extra[k] = a[k]; });
+            }
+        } catch (err) {}
+
+        function send(body) {
+            return fetch(url, {
+                method: 'POST',
+                headers: {
+                    apikey: key,
+                    Authorization: 'Bearer ' + key,
+                    'Content-Type': 'application/json',
+                    // anon has no SELECT, so asking for the row back would fail.
+                    Prefer: 'return=minimal'
+                },
+                body: JSON.stringify(body)
+            });
+        }
+
+        if (!Object.keys(extra).length) return send(payload);
+        return send(Object.assign({}, payload, extra)).then(function (res) {
+            if (res.ok || res.status !== 400) return res;
+            return res.text().then(function (t) {
+                return /PGRST204|column/i.test(t) ? send(payload) : res;
+            });
+        });
+    };
 
     /* ----------------------------------------------------------------------
        Floating WhatsApp CTA

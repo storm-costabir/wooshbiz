@@ -473,7 +473,10 @@
             showError(id, message);
             if (message && !firstBad) firstBad = id;
         });
-        if (firstBad) document.getElementById(firstBad).focus();
+        if (firstBad) {
+            document.getElementById(firstBad).focus();
+            if (window.wooshTrack) window.wooshTrack('form_error', { form: 'contact', lead_detail: firstBad });
+        }
         return !firstBad;
     }
 
@@ -508,7 +511,7 @@
         btn.querySelector('span').textContent = on ? 'Sending…' : 'Book a free consultation';
     }
 
-    function succeed(name) {
+    function succeed(name, isBot) {
         const first = (name || '').trim().split(/\s+/)[0] || 'there';
         panel.innerHTML =
             '<div class="enq-done">' +
@@ -529,8 +532,9 @@
         if (window.wooshFillWhatsApp) window.wooshFillWhatsApp(panel);
 
         // The only hard conversion on the site. Fired here rather than on
-        // submit so a failed insert is never counted as a lead.
-        if (window.wooshTrack) window.wooshTrack('enquiry_submit');
+        // submit so a failed insert is never counted as a lead. Not for the
+        // honeypot either, so a bot is never counted as one.
+        if (!isBot && window.wooshTrack) window.wooshTrack('enquiry_submit', { form: 'contact' });
     }
 
     function escapeHtml(str) {
@@ -547,7 +551,7 @@
         // bot. Show the success state and drop the payload on the floor —
         // telling a bot it failed only invites it to retry.
         if (document.getElementById('enqWebsite').value.trim()) {
-            succeed(document.getElementById('enqName').value);
+            succeed(document.getElementById('enqName').value, true);
             return;
         }
 
@@ -576,18 +580,22 @@
 
         pending(true);
         try {
-            const res = await fetch(LEADS_REST, {
-                method: 'POST',
-                headers: {
-                    apikey: SUPABASE_ANON_KEY,
-                    Authorization: 'Bearer ' + SUPABASE_ANON_KEY,
-                    'Content-Type': 'application/json',
-                    // return=minimal matters: anon has no SELECT, so asking
-                    // for the row back would make the whole insert fail.
-                    Prefer: 'return=minimal'
-                },
-                body: JSON.stringify(payload)
-            });
+            // wooshPostLead (woosh-ui.js) adds where the visitor came from.
+            // The plain fetch is the fallback if that script did not load.
+            const res = window.wooshPostLead
+                ? await window.wooshPostLead(LEADS_REST, SUPABASE_ANON_KEY, payload)
+                : await fetch(LEADS_REST, {
+                    method: 'POST',
+                    headers: {
+                        apikey: SUPABASE_ANON_KEY,
+                        Authorization: 'Bearer ' + SUPABASE_ANON_KEY,
+                        'Content-Type': 'application/json',
+                        // return=minimal matters: anon has no SELECT, so asking
+                        // for the row back would make the whole insert fail.
+                        Prefer: 'return=minimal'
+                    },
+                    body: JSON.stringify(payload)
+                });
             if (!res.ok) throw new Error('Insert failed: ' + res.status);
             succeed(name);
         } catch (err) {
