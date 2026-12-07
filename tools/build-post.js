@@ -356,13 +356,19 @@ function enhanceBodyImages(body) {
    card shows and the Article headline keep the headline. */
 const SEO_TITLES = JSON.parse(fs.readFileSync(path.join(__dirname, 'seo-titles.json'), 'utf8'));
 
+/* Same idea for the meta description: by default it is the body's opening
+   paragraph, but a post whose Search Console clicks lag its impressions can
+   be given a search-written description here, keyed by post id, without
+   rewriting the article's first paragraph. */
+const SEO_DESCRIPTIONS = JSON.parse(fs.readFileSync(path.join(__dirname, 'seo-descriptions.json'), 'utf8'));
+
 function buildPage(template, post, slug, allPosts) {
     const title = post.title || 'Untitled';
     const titleTag = SEO_TITLES[post.id] || `${title} | Woosh Biz`;
     const category = post.category || 'General';
     const author = post.author || 'Team Woosh Biz';
     const bodyRaw = post.body || '';
-    const summary = description(bodyRaw);
+    const summary = SEO_DESCRIPTIONS[post.id] || description(bodyRaw);
     const image = post.cover_image ? abs(post.cover_image) : `${SITE}/images/og-default.png`;
     const canonical = `${SITE}/${slug}/`;
     const cover = post.cover_image ? '/' + String(post.cover_image).replace(/^\/+/, '') : '';

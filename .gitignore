@@ -7,3 +7,4 @@ Thumbs.db
 
 # One-off blog migration scripts and scraped data — local only
 .migrate/
+.mcp.json
