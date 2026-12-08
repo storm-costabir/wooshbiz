@@ -44,7 +44,11 @@ The flow:
    page to `sitemap.xml` and bump `lastmod` on the posts whose cards changed.
    A full run also rewrites the `?id=` → clean-URL table at the top of `blog-post.html`, which
    is what forwards old `blog-post.html?id=N` links instantly. Commit that file with the post.
-6. `node tools/build-post.js --check`, `node tools/check-schema.js`, `node tools/sync-partials.js --check`.
+   Then `node tools/build-blog-index.js`: it bakes every built post into `blog.html` as plain
+   links (plus Blog JSON-LD) so Google and AI crawlers see the list without running the
+   Supabase fetch. It reads the built post pages, not Supabase, so it works offline.
+6. `node tools/build-post.js --check`, `node tools/build-blog-index.js --check`,
+   `node tools/check-schema.js`, `node tools/sync-partials.js --check`.
    A DRIFT that `git diff --ignore-cr-at-eol` shows as empty is line endings only; restore it.
 7. Commit, push, then confirm the page, its images and the sitemap entry on wooshbiz.com.
 
