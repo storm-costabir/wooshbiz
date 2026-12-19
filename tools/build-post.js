@@ -275,6 +275,32 @@ function faqEntries(body) {
     return out;
 }
 
+/* The same pairs, shown as the click-to-open accordion the landing pages use
+   (.faq / .faq-item / .faq-question / .faq-answer; woosh-ui.js wires the
+   clicks, blog-post.html styles it inside .article-body). The question stays
+   an <h3> and the answer stays in the HTML, closed only by CSS, so crawlers
+   read every answer. Run after faqEntries(), whose regex wants the bare pairs. */
+function faqAccordion(body) {
+    const start = body.search(/<h[23][^>]*>[^<]*(Frequently Asked Questions|FAQs?)\b/i);
+    if (start === -1) return body;
+    const head = body.slice(0, start);
+    let tail = body.slice(start);
+    const re = /(?:<h3(?:\s[^>]*)?>[\s\S]*?<\/h3>\s*<p>[\s\S]*?<\/p>\s*)+/;
+    tail = tail.replace(re, run => {
+        const items = [];
+        const pair = /<h3(?:\s[^>]*)?>([\s\S]*?)<\/h3>\s*<p>([\s\S]*?)<\/p>/g;
+        let m;
+        while ((m = pair.exec(run))) {
+            items.push(
+                `<div class="faq-item"><h3 class="faq-question">${m[1].trim()}</h3>` +
+                `<div class="faq-answer"><p>${m[2].trim()}</p></div></div>`
+            );
+        }
+        return `<div class="faq">${items.join('')}</div>`;
+    });
+    return head + tail;
+}
+
 /* A listicle numbers its <h2>s ("1. Treasure Hunt or Amazing Race"). Declaring
    those as an ItemList is what lets a result carry the list of items rather
    than one snippet, and the per-item #anchor is what Google links them to. */
@@ -510,6 +536,7 @@ function buildPage(template, post, slug, allPosts) {
             '@type': 'FAQPage',
             mainEntity: faq,
         });
+        body = faqAccordion(body);
     }
 
     out = sub(out,
